@@ -139,7 +139,8 @@ failure), run the Release workflow from the Actions tab with its tag, or:
 gh workflow run release.yml -f publish_tag=v0.8.0
 ```
 
-Add `-f dry_run=true` to simulate the publishes without submitting them.
+Add `-f dry_run=true` to simulate the publishes without submitting them, or
+`-f network=testnet` to publish to the testnet `oz` sub-registry instead.
 
 ## Publishing locally
 
