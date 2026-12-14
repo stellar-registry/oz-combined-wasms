@@ -66,10 +66,10 @@ hand-rolled owner storage replaced by Ownable, plus Upgradeable.
 │   └── <combination>/          # One Cargo crate per combination
 ├── scripts/
 │   ├── check-extensions.py    # Detects new OZ extension directories
-│   └── publish.sh             # Downloads Wasms from latest release and publishes to Registry
+│   └── publish.sh             # Local fallback: publishes a release's Wasms to Registry
 ├── known-extensions.toml      # Extensions the generator knows about
 └── .github/workflows/
-    ├── build.yml               # Builds Wasms on tag push
+    ├── release.yml             # Tags, builds, and publishes on version bump
     ├── update.yml              # Updates OZ versions and regenerates
     └── poll.yml                # Hourly: detects new OZ releases
 ```
@@ -117,20 +117,34 @@ curl -X POST \
 
 ## Releasing
 
-After merging an update PR, push a version tag to trigger `build.yml`:
+Merging an update PR is the release. On every push to `main`, `release.yml`
+uses [stellar-registry/actions](https://github.com/stellar-registry/actions) to:
+
+1. tag `v<version>` when `[workspace.package].version` in `Cargo.toml` has no
+   tag yet,
+2. build all combinations with `stellar contract build`, attest them, and
+   attach every Wasm to one GitHub release,
+3. verify each Wasm's attestation and publish it to the `oz` sub-registry on
+   mainnet, skipping any already published with the same hash.
+
+Each Wasm includes `source_repo` and `home_domain` metadata. Publishing needs
+the repo secret `REGISTRY_PUBLISH_SECRET_KEY`, the secret key of the `oz/*`
+names' author, and optionally the variable `REGISTRY_AUTHOR_ADDRESS` if the
+author is a different account.
+
+To publish an existing release again without rebuilding (e.g. after an RPC
+failure), run the Release workflow from the Actions tab with its tag, or:
 
 ```bash
-git tag v0.7.3 && git push origin v0.7.3
+gh workflow run release.yml -f publish_tag=v0.8.0
 ```
 
-This builds all 31 combinations in a single job using `stellar contract build --optimize`,
-caches Cargo artifacts with `Swatinem/rust-cache`, and attaches all WASM files to one
-GitHub release. Each WASM includes `source_repo` and `home_domain` metadata and a
-build provenance attestation.
+Add `-f dry_run=true` to simulate the publishes without submitting them.
 
-## Publishing to the Stellar Registry
+## Publishing locally
 
-After the GitHub release is created, publish all WASMs to the `oz` sub-registry:
+`scripts/publish.sh` is the manual fallback. It downloads the latest release
+and publishes each Wasm to the `oz` sub-registry:
 
 ```bash
 # Dry-run first — prints every command without submitting
@@ -140,13 +154,7 @@ After the GitHub release is created, publish all WASMs to the `oz` sub-registry:
 ./scripts/publish.sh --execute
 ```
 
-The script:
-- Downloads WASMs from the latest GitHub release into `target/wasms/<tag>/` (cached across runs)
-- Checks `stellar registry fetch-hash oz/<name>` before each publish and skips already-published WASMs
-- Runs `stellar registry publish --wasm-name oz/<name>` for each remaining WASM
-
-This makes it safe to re-run after transient failures — already-published combinations
-are skipped automatically.
-
-Config via env vars: `STELLAR_NETWORK` (default `mainnet`), `REGISTRY_ADMIN` (default `theahaco`),
-`TAG` (default: latest release), `WORK_DIR` (default: `target/wasms/<tag>/`).
+It skips Wasms that are already published, so it is safe to re-run. Config via
+env vars: `STELLAR_NETWORK` (default `mainnet`), `REGISTRY_ADMIN` (default
+`theahaco`), `TAG` (default: latest release), `WORK_DIR` (default:
+`target/wasms/<tag>/`).

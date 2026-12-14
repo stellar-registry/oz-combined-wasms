@@ -1,0 +1,192 @@
+name: Release
+
+# On every push to main, tag v<version> when [workspace.package].version has no
+# tag yet, build and attest every combination into one GitHub release, and
+# publish each Wasm to the oz/ sub-registry on mainnet. update.yml's PR bumps
+# that version, so merging it is the release.
+#
+# Build and publish hang off detect-releases with `needs:` in the same run:
+# tags pushed with GITHUB_TOKEN don't trigger workflows, so pushing a tag by
+# hand does nothing here.
+#
+# Repo config: secret REGISTRY_PUBLISH_SECRET_KEY, the S… seed of the oz/*
+# names' author; optional var REGISTRY_AUTHOR_ADDRESS if the author is another
+# G… account.
+
+on:
+  push:
+    branches: [main]
+  # Publish an existing release again without rebuilding, e.g. after an RPC
+  # failure. Already-published Wasms are skipped.
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "Existing release tag to publish, e.g. v0.8.0"
+        required: true
+        type: string
+      dry_run:
+        description: "Simulate the publishes without submitting them"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('release-dispatch-{0}', inputs.publish_tag) || 'release' }}
+  cancel-in-progress: false
+
+jobs:
+  detect-releases:
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: stellar-registry/actions/.github/workflows/detect-releases.yml@5541b945aa615e386eb13e05c09546e303cdf677 # v2.2.0
+    with:
+      contracts: '[{"name": "oz-combined-wasms", "manifest": "Cargo.toml", "tag_prefix": "v", "version_from": "workspace"}]'
+
+  release-params:
+    needs: detect-releases
+    # !cancelled(): detect-releases is skipped on dispatch.
+    if: >-
+      !cancelled() && (
+        github.event_name == 'workflow_dispatch' ||
+        needs.detect-releases.outputs.releases_created == 'true'
+      )
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      tag: ${{ steps.params.outputs.tag }}
+      version: ${{ steps.params.outputs.version }}
+    env:
+      RELEASES: ${{ needs.detect-releases.outputs.releases }}
+      DISPATCH_TAG: ${{ inputs.publish_tag }}
+    steps:
+      - name: Extract tag and version
+        id: params
+        run: |
+          set -euo pipefail
+          if [ -n "$DISPATCH_TAG" ]; then
+            TAG="$DISPATCH_TAG"
+          else
+            TAG=$(jq -r '.[0].tag' <<<"$RELEASES")
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "unexpected release tag: '$TAG'" >&2
+            exit 1
+          fi
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+          } >>"$GITHUB_OUTPUT"
+
+  # One job for all combinations, so they share compilation and land in one
+  # release. contract-release.yml makes a release per package, which would be
+  # 31 releases here. No rust-cache: these Wasms are attested.
+  build:
+    needs: release-params
+    if: >-
+      !cancelled() &&
+      needs.release-params.result == 'success' &&
+      github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
+      attestations: write
+    env:
+      TAG: ${{ needs.release-params.outputs.tag }}
+      VERSION: ${{ needs.release-params.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: wasm32v1-none
+
+      # soroban-sdk 28 needs stellar-cli 25.2+ to build
+      - uses: stellar/stellar-cli@c0f4d0da891bbf214c08b8c5035ae6db80e9a3bd # v28.1.0
+        with:
+          version: '28.1.0'
+
+      - name: Check the workspace version matches the tag
+        run: |
+          set -euo pipefail
+          VER=$(sed -n '/\[workspace\.package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' Cargo.toml)
+          if [ "$VER" != "$VERSION" ]; then
+            echo "tag version $VERSION != workspace version $VER" >&2
+            exit 1
+          fi
+
+      - name: Build all combinations
+        run: |
+          set -euo pipefail
+          mkdir -p wasms
+          for dir in generated/*/; do
+            pkg=$(basename "$dir")
+            stellar contract build \
+              --package "$pkg" \
+              --out-dir wasms \
+              --meta "source_repo=github:${GITHUB_REPOSITORY}" \
+              --meta "home_domain=rgstry.xyz"
+            # Output is named after the lib (underscores); the publish job
+            # parses <package>_v<version>.wasm.
+            mv "wasms/${pkg//-/_}.wasm" "wasms/${pkg}_v${VERSION}.wasm"
+          done
+
+      - name: Post build info to stellar.expert
+        run: |
+          for wasm in wasms/*.wasm; do
+            pkg=$(basename "$wasm" | sed 's/_v[0-9].*//')
+            hash=$(sha256sum "$wasm" | cut -d' ' -f1)
+            curl -sX POST \
+              "https://api.stellar.expert/explorer/public/contract-validation/match" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"repository\": \"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}\",
+                \"commitHash\": \"${GITHUB_SHA}\",
+                \"jobId\":       \"${GITHUB_JOB}\",
+                \"runId\":       \"${GITHUB_RUN_ID}\",
+                \"contractHash\":\"$hash\",
+                \"packageName\": \"$pkg\"
+              }" \
+              --max-time 15 || true
+          done
+
+      - name: Attest Wasms
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-path: 'wasms/*.wasm'
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" wasms/*.wasm \
+            --title "$TAG" \
+            --notes "Pre-built Soroban Wasm combinations compiled against OpenZeppelin stellar-contracts $TAG, published to the oz/ sub-registry."
+
+  publish:
+    needs: [release-params, build]
+    if: >-
+      !cancelled() &&
+      needs.release-params.result == 'success' &&
+      (needs.build.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
+    permissions:
+      contents: write
+    uses: stellar-registry/actions/.github/workflows/registry-publish-assets.yml@5541b945aa615e386eb13e05c09546e303cdf677 # v2.2.0
+    with:
+      release_tag: ${{ needs.release-params.outputs.tag }}
+      name_prefix: "oz/"
+      network: mainnet
+      inclusion_fee: "10000000"
+      author: ${{ vars.REGISTRY_AUTHOR_ADDRESS }}
+      dry_run: ${{ inputs.dry_run == true }}
+    secrets:
+      signing_key: ${{ secrets.REGISTRY_PUBLISH_SECRET_KEY }}
+      release_token: ${{ secrets.GITHUB_TOKEN }}

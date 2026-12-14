@@ -88,6 +88,6 @@ jobs:
             - Bumped all `stellar-*` dependency pins to `=${{ steps.ver.outputs.version }}`
             - Regenerated `generated/` with `cargo run`
 
-            Please review the diff and merge when ready, then push a tag to trigger the build workflow.
+            Merging this PR releases it: `release.yml` tags `v${{ steps.ver.outputs.version }}`, builds and attests every combination, and publishes them to the `oz/` sub-registry.
           branch: "update/oz-v${{ steps.ver.outputs.version }}"
           delete-branch: true
