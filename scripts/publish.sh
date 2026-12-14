@@ -16,7 +16,7 @@ set -euo pipefail
 # Config (override via env)
 # ---------------------------------------------------------------------------
 NETWORK="${STELLAR_NETWORK:-mainnet}"
-ADMIN="${REGISTRY_ADMIN:-theahaco}"
+ADMIN="${REGISTRY_ADMIN:-oz-registry-ci}"
 RPC_URL="${STELLAR_RPC_URL:-https://mainnet.sorobanrpc.com}"
 PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Public Global Stellar Network ; September 2015}"
 GH_REPO="stellar-registry/oz-combined-wasms"
