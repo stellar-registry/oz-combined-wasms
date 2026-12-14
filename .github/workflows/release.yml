@@ -24,6 +24,12 @@ on:
         description: "Existing release tag to publish, e.g. v0.8.0"
         required: true
         type: string
+      network:
+        description: "Network to publish to"
+        required: false
+        default: mainnet
+        type: choice
+        options: [mainnet, testnet]
       dry_run:
         description: "Simulate the publishes without submitting them"
         required: false
@@ -33,7 +39,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && format('release-dispatch-{0}', inputs.publish_tag) || 'release' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && format('release-dispatch-{0}-{1}', inputs.publish_tag, inputs.network) || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -183,7 +189,7 @@ jobs:
     with:
       release_tag: ${{ needs.release-params.outputs.tag }}
       name_prefix: "oz/"
-      network: mainnet
+      network: ${{ inputs.network || 'mainnet' }}
       inclusion_fee: "10000000"
       author: ${{ vars.REGISTRY_AUTHOR_ADDRESS }}
       dry_run: ${{ inputs.dry_run == true }}

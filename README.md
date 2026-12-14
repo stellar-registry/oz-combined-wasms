@@ -129,7 +129,7 @@ uses [stellar-registry/actions](https://github.com/stellar-registry/actions) to:
 
 Each Wasm includes `source_repo` and `home_domain` metadata. Publishing needs
 the repo secret `REGISTRY_PUBLISH_SECRET_KEY`, the secret key of the `oz/*`
-names' author, and optionally the variable `REGISTRY_AUTHOR_ADDRESS` if the
+names' author (a key used only for these names), and optionally the variable `REGISTRY_AUTHOR_ADDRESS` if the
 author is a different account.
 
 To publish an existing release again without rebuilding (e.g. after an RPC
@@ -139,7 +139,8 @@ failure), run the Release workflow from the Actions tab with its tag, or:
 gh workflow run release.yml -f publish_tag=v0.8.0
 ```
 
-Add `-f dry_run=true` to simulate the publishes without submitting them.
+Add `-f dry_run=true` to simulate the publishes without submitting them, or
+`-f network=testnet` to publish to the testnet `oz` sub-registry instead.
 
 ## Publishing locally
 
@@ -156,5 +157,5 @@ and publishes each Wasm to the `oz` sub-registry:
 
 It skips Wasms that are already published, so it is safe to re-run. Config via
 env vars: `STELLAR_NETWORK` (default `mainnet`), `REGISTRY_ADMIN` (default
-`theahaco`), `TAG` (default: latest release), `WORK_DIR` (default:
+`oz-registry-ci`, the local alias for the authoring key), `TAG` (default: latest release), `WORK_DIR` (default:
 `target/wasms/<tag>/`).
