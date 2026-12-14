@@ -140,7 +140,7 @@ publish_wasms() {
     for wasm in "$WORK_DIR"/*.wasm; do
         local filename name binver
         filename="$(basename "$wasm")"
-        # Filename format from build.yml: <name>_v<version>.wasm
+        # Filename format from release.yml: <name>_v<version>.wasm
         # e.g. ft-standard_v0.7.2.wasm
         name="${filename%_v*.wasm}"
         binver="${filename#*_v}"
